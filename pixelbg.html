@@ -32,6 +32,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated}
   <button id="bMe">내 위치</button>
   <button id="bReload">다시 받기</button>
   <button id="bSide">범례</button>
+  <button id="bSave">해운대 맵 데이터 저장</button>
   <div id="status">준비 중…</div>
 </div>
 <div id="side">
@@ -383,6 +384,41 @@ addEventListener('resize', () => { if (img) { fit(); draw(); } });
 
 $('bMarine').onclick = () => { $('bMarine').classList.add('on'); $('bMe').classList.remove('on'); load(MARINE); };
 $('bReload').onclick = () => load(center, true);
+// 해운대·마린시티 맵 데이터 받아서 파일로 저장 (맵 굽기용)
+const HAEUNDAE_BB = '(35.1500,129.1340,35.1725,129.1760)';
+function bboxQuery(bb) {
+  const f = s => s + bb + ';';
+  return '[out:json][timeout:180];(' + f('way["building"]') + f('relation["building"]') + f('way["highway"]') +
+    f('way["natural"~"^(water|wetland|beach|sand|scrub|wood|grassland|coastline)$"]') + f('relation["natural"~"^(water|beach|sand|scrub|wood)$"]') +
+    f('way["waterway"]') + f('way["landuse"~"^(grass|forest|meadow|recreation_ground|village_green|reservoir|basin)$"]') + f('relation["landuse"="forest"]') +
+    f('way["leisure"~"^(park|garden|pitch|playground)$"]') + f('relation["leisure"="park"]') +
+    f('way["amenity"~"^(school|university|college|kindergarten)$"]') + f('node["shop"]') + f('node["amenity"]') + f('node["place"]') + ');out geom;';
+}
+let saving = false;
+$('bSave').onclick = async () => {
+  if (saving) return; saving = true;
+  let blob = null;
+  for (let m = 0; m < MIRRORS.length && !blob; m++) {
+    try {
+      status(`해운대 맵 데이터 요청 중… (서버 ${m + 1}/${MIRRORS.length}) 30초~1분 걸릴 수 있어요`);
+      const r = await fetch(MIRRORS[m], {method: 'POST', body: new URLSearchParams({data: bboxQuery(HAEUNDAE_BB)})});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const rd = r.body.getReader(), parts = []; let got = 0;
+      for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; status(`해운대 맵 데이터 받는 중… ${(got / 1048576).toFixed(1)}MB`); }
+      blob = new Blob(parts, {type: 'application/json'});
+      const head = await blob.slice(0, 40).text(); if (!head.trim().startsWith('{')) throw new Error('JSON 아님');
+    } catch (e) { console.warn(e); blob = null; }
+  }
+  saving = false;
+  if (!blob) return status('받지 못했어요. 잠시 뒤 다시 눌러주세요.');
+  const file = new File([blob], 'haeundae.json', {type: 'application/json'});
+  status(`받기 완료 (${(blob.size / 1048576).toFixed(1)}MB) · 저장 창이 안 뜨면 아래 "다시 저장"을 누르세요`);
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = 'haeundae.json'; document.body.appendChild(a); a.click(); a.remove();
+  const again = document.createElement('button'); again.textContent = '다시 저장 (공유)';
+  again.onclick = async () => { try { if (navigator.canShare && navigator.canShare({files: [file]})) await navigator.share({files: [file]}); else { const b = document.createElement('a'); b.href = url; b.download = 'haeundae.json'; b.click(); } } catch (e) {} };
+  $('top').appendChild(again);
+};
 $('bSide').onclick = () => { const s = $('side'); s.style.display = s.style.display === 'none' ? '' : 'none'; };
 $('bMe').onclick = () => {
   if (!navigator.geolocation) return status('이 기기에서는 위치를 쓸 수 없어요.');
